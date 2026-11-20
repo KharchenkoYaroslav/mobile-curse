@@ -352,10 +352,12 @@ FILE: app\src\main\java\ua\kpi\transformermonitoringsystem\data\TransformerRepos
 
 package ua.kpi.transformermonitoringsystem.data
 
+import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import ua.kpi.transformermonitoringsystem.data.model.AuthCredentials
 import ua.kpi.transformermonitoringsystem.data.model.AuthResponse
 import ua.kpi.transformermonitoringsystem.data.model.ChangeRoleToAdminRequest
@@ -372,25 +374,25 @@ import ua.kpi.transformermonitoringsystem.util.toDto
 import ua.kpi.transformermonitoringsystem.util.toEntity
 
 interface TransformerRepository {
-    //  Session & Auth State (AuthDataStore) 
+    //  Session & Auth State (AuthDataStore)
     val accessTokenFlow: Flow<String?>
     val refreshTokenFlow: Flow<String?>
     val roleFlow: Flow<String>
     val loginFlow: Flow<String?>
 
-    //  Auth (AuthApiService + AuthDataStore) 
+    //  Auth (AuthApiService + AuthDataStore)
     suspend fun register(credentials: AuthCredentials): Result<AuthResponse>
     suspend fun login(credentials: AuthCredentials): Result<AuthResponse>
     suspend fun logout(): Result<Unit>
     suspend fun changeRoleToAdmin(secretKey: String): Result<Unit>
     suspend fun changeRoleToUser(): Result<Unit>
 
-    //  User Profile (UserApiService + AuthDataStore) 
+    //  User Profile (UserApiService + AuthDataStore)
     suspend fun getCurrentUserProfile(): Result<UserProfile>
     suspend fun updateProfile(dto: UpdateUser): Result<UserProfile>
     suspend fun deleteProfile(): Result<UserProfile>
 
-    //  Transformers (TransformerApiService + Room) 
+    //  Transformers (TransformerApiService + Room)
     suspend fun getAllTransformers(
         forceRefresh: Boolean = false,
         localOnly: Boolean = false
@@ -441,6 +443,22 @@ class TransformerRepositoryImpl(
     private suspend fun isAuthenticated(): Boolean =
         !authDataStore.accessTokenFlow.firstOrNull().isNullOrBlank()
 
+    private fun extractRoleFromJwt(token: String): String {
+        return try {
+            val parts = token.split(".")
+            if (parts.size < 2) return "USER"
+            val payloadBytes = Base64.decode(
+                parts[1],
+                Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP
+            )
+            val json = JSONObject(String(payloadBytes, Charsets.UTF_8))
+            val rawRole = json.optString("role", "").uppercase().removePrefix("ROLE_")
+            if (rawRole == "ADMIN" || rawRole == "USER") rawRole else "USER"
+        } catch (_: Exception) {
+            "USER"
+        }
+    }
+
     private suspend inline fun <T> safeCall(
         crossinline block: suspend () -> T
     ): Result<T> = withContext(Dispatchers.IO) {
@@ -458,7 +476,7 @@ class TransformerRepositoryImpl(
         authDataStore.saveAuthData(
             accessToken = response.accessToken,
             refreshToken = response.refreshToken,
-            role = "USER",
+            role = extractRoleFromJwt(response.accessToken),
             login = credentials.login
         )
         response
@@ -469,7 +487,7 @@ class TransformerRepositoryImpl(
         authDataStore.saveAuthData(
             accessToken = response.accessToken,
             refreshToken = response.refreshToken,
-            role = "USER",
+            role = extractRoleFromJwt(response.accessToken),
             login = credentials.login
         )
         response
@@ -895,6 +913,81 @@ data class RefreshRequest(
 
 
 ================================================================================
+FILE: app\src\main\java\ua\kpi\transformermonitoringsystem\data\model\TelemetryModels.kt
+================================================================================
+
+package ua.kpi.transformermonitoringsystem.data.model
+
+/**
+ * Сирі дані з «гарячого» потоку датчиків трансформатора (Джерело №1, інтервал 1.0 с).
+ */
+data class SensorTelemetryReading(
+    val transformerId: Int,
+    val transformerName: String,
+    val voltage: Double,
+    val temperature: Double,
+    val load: Double,
+    val timestampMs: Long
+)
+
+/**
+ * Дані датчика після проходження операторів filter (відсіювання некоректних значень)
+ * та map (розрахунок коефіцієнта завантаження відносно паспортного maxLoad).
+ */
+data class ProcessedSensorData(
+    val transformerId: Int,
+    val transformerName: String,
+    val voltage: Double,
+    val temperature: Double,
+    val load: Double,
+    val loadUtilizationPercent: Double,
+    val timestampMs: Long
+)
+
+/**
+ * Дані з «гарячого» потоку прогнозної моделі навантаження та нагріву (Джерело №2, інтервал 1.5 с).
+ */
+data class ForecastTelemetryReading(
+    val transformerId: Int,
+    val predictedLoad: Double,
+    val predictedTemperature: Double,
+    val confidencePercent: Int,
+    val timestampMs: Long
+)
+
+/**
+ * Результат об'єднання потоку датчиків і потоку прогнозної моделі через оператор combine.
+ */
+data class CombinedTransformerTelemetry(
+    val transformerId: Int,
+    val transformerName: String,
+    val location: String,
+    val maxLoad: Double,
+    val sensor: ProcessedSensorData,
+    val forecast: ForecastTelemetryReading,
+    val loadDeviation: Double,
+    val thermalMarginCelsius: Double,
+    val riskLevel: TelemetryRiskLevel
+)
+
+enum class TelemetryRiskLevel(val label: String) {
+    NORMAL("НОРМА"),
+    WARNING("ПІДВИЩЕНЕ НАВАНТАЖЕННЯ"),
+    CRITICAL("КРИТИЧНИЙ РЕЖИМ")
+}
+
+/**
+ * Стан життєвого циклу потокового конвеєра для відображення роботи retryWhen та catch у UI.
+ */
+sealed interface TelemetryStreamStatus {
+    data object Initializing : TelemetryStreamStatus
+    data object Active : TelemetryStreamStatus
+    data class Retrying(val attempt: Long, val reason: String) : TelemetryStreamStatus
+    data class Error(val message: String) : TelemetryStreamStatus
+}
+
+
+================================================================================
 FILE: app\src\main\java\ua\kpi\transformermonitoringsystem\data\model\Transformer.kt
 ================================================================================
 
@@ -1118,7 +1211,6 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
-import androidx.room.Transaction
 import androidx.room.Update
 import ua.kpi.transformermonitoringsystem.database.entity.Transformer
 import ua.kpi.transformermonitoringsystem.database.entity.TransformerStatus
@@ -1128,18 +1220,6 @@ import ua.kpi.transformermonitoringsystem.database.entity.TransformerStatus
 interface TransformerDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTransformer(transformer: Transformer): Long
-
-    @Query("DELETE FROM transformers")
-    suspend fun clearAll()
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertAll(transformerEntities: List<Transformer>)
-
-    @Transaction
-    suspend fun clearAndInsertAll(transformerEntities: List<Transformer>) {
-        clearAll()
-        insertAll(transformerEntities)
-    }
 
     @Query("SELECT * FROM transformers ORDER BY name ASC")
     suspend fun getAllTransformers(): List<Transformer>
@@ -1164,15 +1244,6 @@ interface TransformerDao {
 
     @Query("SELECT AVG(load) FROM transformer_status WHERE transformerId = :transformerId")
     suspend fun getAverageLoad(transformerId: Int): Double?
-
-    @Transaction
-    suspend fun insertTransformerWithStatuses(
-        transformer: Transformer,
-        statuses: List<TransformerStatus>
-    ) {
-        val id = insertTransformer(transformer.copy(id = 0)).toInt()
-        statuses.forEach { insertStatus(it.copy(id = 0, transformerId = id)) }
-    }
 }
 
 ================================================================================
@@ -1785,6 +1856,7 @@ import ua.kpi.transformermonitoringsystem.data.model.AuthCredentials
 import ua.kpi.transformermonitoringsystem.data.model.UpdateUser
 import ua.kpi.transformermonitoringsystem.data.model.UserProfile
 import ua.kpi.transformermonitoringsystem.network.ErrorHandler
+import java.net.UnknownHostException
 import javax.inject.Inject
 
 sealed interface AuthUiState {
@@ -1840,6 +1912,10 @@ class AccountViewModel @Inject constructor(
             _errorMessage.value = "Логін та пароль не можуть бути порожніми"
             return
         }
+        if (!ErrorHandler.isInternetAvailable(appContext)) {
+            _errorMessage.value = ErrorHandler.handleException(appContext, UnknownHostException())
+            return
+        }
 
         viewModelScope.launch {
             _isLoading.value = true
@@ -1865,6 +1941,10 @@ class AccountViewModel @Inject constructor(
             _errorMessage.value = "Пароль повинен містити щонайменше 6 символів"
             return
         }
+        if (!ErrorHandler.isInternetAvailable(appContext)) {
+            _errorMessage.value = ErrorHandler.handleException(appContext, UnknownHostException())
+            return
+        }
 
         viewModelScope.launch {
             _isLoading.value = true
@@ -1881,6 +1961,7 @@ class AccountViewModel @Inject constructor(
     }
 
     fun loadUserProfile() {
+        if (!ErrorHandler.isInternetAvailable(appContext)) return
         viewModelScope.launch {
             repository.getCurrentUserProfile()
                 .onSuccess { profile ->
@@ -1910,6 +1991,10 @@ class AccountViewModel @Inject constructor(
             _errorMessage.value = "Новий пароль повинен містити щонайменше 6 символів"
             return
         }
+        if (!ErrorHandler.isInternetAvailable(appContext)) {
+            _errorMessage.value = ErrorHandler.handleException(appContext, UnknownHostException())
+            return
+        }
 
         viewModelScope.launch {
             _isLoading.value = true
@@ -1935,6 +2020,10 @@ class AccountViewModel @Inject constructor(
             _errorMessage.value = "Введіть секретний ключ адміністратора"
             return
         }
+        if (!ErrorHandler.isInternetAvailable(appContext)) {
+            _errorMessage.value = ErrorHandler.handleException(appContext, UnknownHostException())
+            return
+        }
         viewModelScope.launch {
             _isLoading.value = true
             _errorMessage.value = null
@@ -1951,6 +2040,10 @@ class AccountViewModel @Inject constructor(
     }
 
     fun changeRoleToUser(onSuccess: () -> Unit = {}) {
+        if (!ErrorHandler.isInternetAvailable(appContext)) {
+            _errorMessage.value = ErrorHandler.handleException(appContext, UnknownHostException())
+            return
+        }
         viewModelScope.launch {
             _isLoading.value = true
             _errorMessage.value = null
@@ -1977,6 +2070,10 @@ class AccountViewModel @Inject constructor(
     }
 
     fun deleteAccount() {
+        if (!ErrorHandler.isInternetAvailable(appContext)) {
+            _errorMessage.value = ErrorHandler.handleException(appContext, UnknownHostException())
+            return
+        }
         viewModelScope.launch {
             _isLoading.value = true
             _errorMessage.value = null
@@ -1996,6 +2093,279 @@ class AccountViewModel @Inject constructor(
     }
 }
 
+================================================================================
+FILE: app\src\main\java\ua\kpi\transformermonitoringsystem\ui\LiveTelemetryViewModel.kt
+================================================================================
+
+package ua.kpi.transformermonitoringsystem.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.retryWhen
+import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import ua.kpi.transformermonitoringsystem.data.TransformerRepository
+import ua.kpi.transformermonitoringsystem.data.model.CombinedTransformerTelemetry
+import ua.kpi.transformermonitoringsystem.data.model.ForecastTelemetryReading
+import ua.kpi.transformermonitoringsystem.data.model.ProcessedSensorData
+import ua.kpi.transformermonitoringsystem.data.model.SensorTelemetryReading
+import ua.kpi.transformermonitoringsystem.data.model.TelemetryRiskLevel
+import ua.kpi.transformermonitoringsystem.data.model.TelemetryStreamStatus
+import ua.kpi.transformermonitoringsystem.data.model.Transformer
+import ua.kpi.transformermonitoringsystem.util.toDto
+import java.io.IOException
+import javax.inject.Inject
+import kotlin.random.Random
+
+private suspend fun TransformerRepository.getTransformers(): List<Transformer> {
+    return getAllTransformers().getOrDefault(emptyList()).map { it.toDto() }
+}
+
+/**
+ * ViewModel для ПЗ №13: інжектить існуючий TransformerRepository напряму
+ * та будує над реальними вузлами реактивний конвеєр телеметрії
+ * (SharedFlow через shareIn, filter, map, combine, retryWhen, catch, stateIn).
+ */
+@HiltViewModel
+class LiveTelemetryViewModel @Inject constructor(
+    private val repository: TransformerRepository
+) : ViewModel() {
+
+    // Список реальних трансформаторів, завантажений із репозиторію (Room / REST API)
+    private val _availableTransformers = MutableStateFlow<List<Transformer>>(emptyList())
+    val availableTransformers: StateFlow<List<Transformer>> = _availableTransformers.asStateFlow()
+
+    // Ідентифікатор обраного трансформатора для потокового моніторингу
+    private val _selectedNodeId = MutableStateFlow<Int?>(null)
+    val selectedNodeId: StateFlow<Int?> = _selectedNodeId.asStateFlow()
+
+    // Прапорець для перевірки автоматичного відновлення потоку при збої (retryWhen)
+    private val _simulateSensorFault = MutableStateFlow(false)
+
+    // Поточний статус потокового конвеєра
+    private val _streamStatus = MutableStateFlow<TelemetryStreamStatus>(
+        TelemetryStreamStatus.Initializing
+    )
+    val streamStatus: StateFlow<TelemetryStreamStatus> = _streamStatus.asStateFlow()
+
+    init {
+        refreshTransformers()
+    }
+
+    /**
+     * Завантажує список трансформаторів напряму з існуючого TransformerRepository.
+     */
+    fun refreshTransformers() {
+        viewModelScope.launch {
+            runCatching {
+                repository.getTransformers()
+            }.onSuccess { list ->
+                _availableTransformers.value = list
+                val currentId = _selectedNodeId.value
+                if (list.isNotEmpty() && (currentId == null || list.none { it.id == currentId })) {
+                    _selectedNodeId.value = list.first().id
+                }
+            }.onFailure { error ->
+                _streamStatus.value = TelemetryStreamStatus.Error(
+                    error.message ?: "Не вдалося завантажити список трансформаторів"
+                )
+            }
+        }
+    }
+
+    fun selectTransformer(transformerId: Int) {
+        _selectedNodeId.value = transformerId
+    }
+
+    fun triggerSimulatedStreamError() {
+        _simulateSensorFault.value = true
+    }
+
+    // Реактивно відстежує обраний трансформатор зі списку _availableTransformers
+    private val activeNodeFlow: Flow<Transformer> =
+        combine(_availableTransformers, _selectedNodeId) { list, targetId ->
+            list.find { it.id == targetId } ?: list.firstOrNull()
+        }.filterNotNull()
+
+    /**
+     * Джерело №1: «Гарячий» потік даних із датчиків обраного трансформатора (1.0 с).
+     * 1. flatMapLatest — автоматично перезапускає генерацію при зміні обраного вузла.
+     * 2. retryWhen — перехоплює тимчасові збої, оновлює статус UI та відновлює роботу через 1.5 с.
+     * 3. shareIn(..., replay = 1) — перетворює холодний flow на гарячий SharedFlow із кешем останнього значення.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val hotSensorFlow: SharedFlow<SensorTelemetryReading> =
+        activeNodeFlow
+            .flatMapLatest { node ->
+                flow {
+                    while (true) {
+                        delay(1000L)
+
+                        // Імітація тимчасової втрати зв'язку з датчиком для демонстрації retryWhen
+                        if (_simulateSensorFault.compareAndSet(expect = true, update = false)) {
+                            throw IOException("Тимчасова втрата пакету телеметрії від вузла «${node.name}»")
+                        }
+
+                        val voltage = 220.0 + Random.nextDouble(-6.5, 6.5)
+                        val temp = (node.temperature + Random.nextDouble(-2.5, 4.5))
+                            .coerceIn(-20.0, 140.0)
+                        val load = (node.currentLoad + Random.nextDouble(-5.0, 7.5))
+                            .coerceAtLeast(0.0)
+
+                        _streamStatus.value = TelemetryStreamStatus.Active
+
+                        emit(
+                            SensorTelemetryReading(
+                                transformerId = node.id,
+                                transformerName = node.name,
+                                voltage = voltage,
+                                temperature = temp,
+                                load = load,
+                                timestampMs = System.currentTimeMillis()
+                            )
+                        )
+                    }
+                }
+            }
+            .retryWhen { cause, attempt ->
+                _streamStatus.value = TelemetryStreamStatus.Retrying(
+                    attempt = attempt + 1,
+                    reason = cause.message ?: "Помилка зчитування датчика"
+                )
+                delay(1500L)
+                true
+            }
+            .catch { error ->
+                _streamStatus.value = TelemetryStreamStatus.Error(
+                    error.message ?: "Критичний збій потоку"
+                )
+            }
+            .shareIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000L),
+                replay = 1
+            )
+
+    /**
+     * Джерело №2: «Гарячий» потік прогнозної моделі навантаження і температури (1.5 с).
+     * Працює асинхронно з іншою частотою оновлення, ніж потік датчиків.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val hotForecastFlow: SharedFlow<ForecastTelemetryReading> =
+        activeNodeFlow
+            .flatMapLatest { node ->
+                flow {
+                    while (true) {
+                        delay(1500L)
+                        val predictedLoad = (node.currentLoad * Random.nextDouble(0.96, 1.11))
+                            .coerceAtLeast(0.0)
+                        val loadRatio = if (node.maxLoad > 0.0) predictedLoad / node.maxLoad else 0.0
+                        val predictedTemp = (node.temperature + loadRatio * 4.0)
+                            .coerceIn(-20.0, 145.0)
+
+                        emit(
+                            ForecastTelemetryReading(
+                                transformerId = node.id,
+                                predictedLoad = predictedLoad,
+                                predictedTemperature = predictedTemp,
+                                confidencePercent = Random.nextInt(87, 99),
+                                timestampMs = System.currentTimeMillis()
+                            )
+                        )
+                    }
+                }
+            }
+            .shareIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000L),
+                replay = 1
+            )
+
+    /**
+     * Конвеєр трансформації сирих показників датчиків:
+     * - filter: відсіює фізично некоректні викиди АЦП;
+     * - map: обчислює відсоток використання паспортної потужності maxLoad.
+     */
+    private val processedSensorFlow: Flow<ProcessedSensorData> =
+        combine(hotSensorFlow, activeNodeFlow) { reading, node -> reading to node }
+            .filter { (reading, _) ->
+                reading.voltage > 0.0 && reading.temperature in -50.0..150.0 && reading.load >= 0.0
+            }
+            .map { (reading, node) ->
+                val utilization = if (node.maxLoad > 0.0) {
+                    (reading.load / node.maxLoad) * 100.0
+                } else {
+                    0.0
+                }
+                ProcessedSensorData(
+                    transformerId = reading.transformerId,
+                    transformerName = reading.transformerName,
+                    voltage = reading.voltage,
+                    temperature = reading.temperature,
+                    load = reading.load,
+                    loadUtilizationPercent = utilization,
+                    timestampMs = reading.timestampMs
+                )
+            }
+
+    /**
+     * Фінальний комбінований потік стану для UI (combine + stateIn).
+     * На відміну від zip, оператор combine не блокує швидший потік (1.0 с),
+     * а миттєво формує новий стан при оновленні будь-якого з джерел.
+     */
+    val combinedTelemetryState: StateFlow<CombinedTransformerTelemetry?> =
+        combine(
+            processedSensorFlow,
+            hotForecastFlow,
+            activeNodeFlow
+        ) { sensor, forecast, node ->
+            val deviation = sensor.load - forecast.predictedLoad
+            val thermalMargin = 85.0 - maxOf(sensor.temperature, forecast.predictedTemperature)
+
+            val risk = when {
+                sensor.temperature > 85.0 || sensor.load > node.maxLoad * 0.9 ->
+                    TelemetryRiskLevel.CRITICAL
+                sensor.temperature > 70.0 || forecast.predictedLoad > node.maxLoad * 0.85 ->
+                    TelemetryRiskLevel.WARNING
+                else ->
+                    TelemetryRiskLevel.NORMAL
+            }
+
+            CombinedTransformerTelemetry(
+                transformerId = node.id,
+                transformerName = node.name,
+                location = node.location,
+                maxLoad = node.maxLoad,
+                sensor = sensor,
+                forecast = forecast,
+                loadDeviation = deviation,
+                thermalMarginCelsius = thermalMargin,
+                riskLevel = risk
+            )
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = null
+        )
+}
+
 
 ================================================================================
 FILE: app\src\main\java\ua\kpi\transformermonitoringsystem\ui\TransformerViewModel.kt
@@ -2013,6 +2383,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.net.UnknownHostException
 import javax.inject.Inject
 import ua.kpi.transformermonitoringsystem.data.TransformerRepository
 import ua.kpi.transformermonitoringsystem.data.NetworkStats
@@ -2096,15 +2467,30 @@ class TransformerViewModel @Inject constructor(
                 _stats.value = repository.getNetworkStats(localData, localOnly = true).getOrNull()
                 _isLoading.value = false
 
-                launch {
-                    val result = repository.getAllTransformers(forceRefresh = true)
-                    result.onSuccess { freshData ->
-                        allTransformerEntities = freshData
-                        applyFilters()
-                        _stats.value = repository.getNetworkStats(freshData).getOrNull()
+                if (ErrorHandler.isInternetAvailable(appContext)) {
+                    launch {
+                        val result = repository.getAllTransformers(forceRefresh = true)
+                        result.onSuccess { freshData ->
+                            allTransformerEntities = freshData
+                            applyFilters()
+                            _stats.value = repository.getNetworkStats(freshData).getOrNull()
+                        }
                     }
                 }
             } else {
+                if (!ErrorHandler.isInternetAvailable(appContext)) {
+                    val fallbackData = repository.getAllTransformers(localOnly = true).getOrDefault(emptyList())
+                    if (fallbackData.isNotEmpty()) {
+                        allTransformerEntities = fallbackData
+                        applyFilters()
+                        _stats.value = repository.getNetworkStats(fallbackData, localOnly = true).getOrNull()
+                    } else {
+                        _errorMessage.value = ErrorHandler.handleException(appContext, UnknownHostException())
+                    }
+                    _isLoading.value = false
+                    return@launch
+                }
+
                 _isLoading.value = true
                 val result = repository.getAllTransformers(forceRefresh = true)
                 result.onSuccess { data ->
@@ -2174,6 +2560,13 @@ class TransformerViewModel @Inject constructor(
                 }
             }
 
+            if (!ErrorHandler.isInternetAvailable(appContext)) {
+                if (_selectedTransformer.value == null) {
+                    _errorMessage.value = ErrorHandler.handleException(appContext, UnknownHostException())
+                }
+                return@launch
+            }
+
             repository.getTransformerById(id)
                 .onSuccess { fresh ->
                     _selectedTransformer.value = fresh
@@ -2204,6 +2597,13 @@ class TransformerViewModel @Inject constructor(
                     ?: repository.getTransformerById(transformerId, localOnly = true).getOrNull()
                 _avgTemperature.value = currentNode?.temperature ?: 0.0
                 _avgLoad.value = currentNode?.currentLoad ?: 0.0
+            }
+
+            if (!ErrorHandler.isInternetAvailable(appContext)) {
+                if (cachedStatuses.isEmpty() && _selectedTransformer.value == null) {
+                    _errorMessage.value = ErrorHandler.handleException(appContext, UnknownHostException())
+                }
+                return@launch
             }
 
             try {
@@ -2257,6 +2657,7 @@ class TransformerViewModel @Inject constructor(
                 if (t !in -50.0..150.0) throw Exception("Температура має бути в межах від -50 до 150 °C")
                 if (l < 0.0) throw Exception("Поточне навантаження не може бути від'ємним")
                 if (maxL <= 0.0) throw Exception("Максимальне навантаження має бути більшим за 0")
+                if (!ErrorHandler.isInternetAvailable(appContext)) throw UnknownHostException()
 
                 val transformer = Transformer(
                     name = name.trim(),
@@ -2297,6 +2698,7 @@ class TransformerViewModel @Inject constructor(
                 if (v <= 0) throw Exception("Напруга має бути більшою за 0 В")
                 if (t !in -50.0..150.0) throw Exception("Температура має бути в межах від -50 до 150 °C")
                 if (l < 0.0) throw Exception("Навантаження не може бути від'ємним")
+                if (!ErrorHandler.isInternetAvailable(appContext)) throw UnknownHostException()
 
                 val status = TransformerStatus(voltage = v, temperature = t, load = l, transformerId = transformerId)
                 repository.addStatus(status)
@@ -2322,6 +2724,10 @@ class TransformerViewModel @Inject constructor(
      */
     fun deleteStatus(status: TransformerStatus) {
         viewModelScope.launch {
+            if (!ErrorHandler.isInternetAvailable(appContext)) {
+                _errorMessage.value = ErrorHandler.handleException(appContext, UnknownHostException())
+                return@launch
+            }
             repository.deleteStatus(status)
                 .onSuccess {
                     val id = _selectedTransformerId.value ?: return@onSuccess
@@ -2347,6 +2753,7 @@ class TransformerViewModel @Inject constructor(
                 if (location.isBlank()) throw Exception("Локація не може бути порожньою")
                 val maxL = maxLoadStr.toDoubleOrNull() ?: throw Exception("Введіть коректне макс. навантаження")
                 if (maxL <= 0.0) throw Exception("Максимальне навантаження має бути більшим за 0")
+                if (!ErrorHandler.isInternetAvailable(appContext)) throw UnknownHostException()
 
                 val updatedTransformer = transformer.copy(
                     name = name.trim(),
@@ -2377,9 +2784,13 @@ class TransformerViewModel @Inject constructor(
             _isLoading.value = true
             _errorMessage.value = null
             try {
+                if (!ErrorHandler.isInternetAvailable(appContext)) throw UnknownHostException()
                 repository.deleteTransformer(transformer)
-                loadData(forceRefresh = true)
-                _isSubmitted.value = true
+                    .onSuccess {
+                        loadData(forceRefresh = true)
+                        _isSubmitted.value = true
+                    }
+                    .onFailure { throw it }
             } catch (e: Exception) {
                 _errorMessage.value = ErrorHandler.handleException(appContext, e)
             } finally {
@@ -2643,6 +3054,368 @@ fun AuthScreen(
                             Text(if (selectedTabIndex == 0) "Увійти" else "Зареєструватися")
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+
+================================================================================
+FILE: app\src\main\java\ua\kpi\transformermonitoringsystem\ui\screens\LiveTelemetryScreen.kt
+================================================================================
+
+package ua.kpi.transformermonitoringsystem.ui.screens
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Sensors
+import androidx.compose.material.icons.filled.Timeline
+import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.Badge
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import ua.kpi.transformermonitoringsystem.data.model.TelemetryRiskLevel
+import ua.kpi.transformermonitoringsystem.data.model.TelemetryStreamStatus
+import ua.kpi.transformermonitoringsystem.ui.LiveTelemetryViewModel
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Екран потокового моніторингу телеметрії трансформаторів у реальному часі (ПЗ №13).
+ */
+@Composable
+fun LiveTelemetryScreen(
+    modifier: Modifier = Modifier,
+    telemetryViewModel: LiveTelemetryViewModel = hiltViewModel()
+) {
+    val transformers by telemetryViewModel.availableTransformers.collectAsState()
+    val selectedNodeId by telemetryViewModel.selectedNodeId.collectAsState()
+    val telemetry by telemetryViewModel.combinedTelemetryState.collectAsState()
+    val streamStatus by telemetryViewModel.streamStatus.collectAsState()
+
+    val timeFormatter = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+
+    if (transformers.isEmpty()) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = "Список трансформаторів порожній.\nДодайте вузол на вкладці «Заміри» та оновіть список.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedButton(onClick = { telemetryViewModel.refreshTransformers() }) {
+                    Icon(Icons.Default.Refresh, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Оновити з репозиторію")
+                }
+            }
+        }
+        return
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // 1. Вибір підтягнутого трансформатора з репозиторію
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Вузол для моніторингу:",
+                style = MaterialTheme.typography.labelLarge
+            )
+            IconButton(onClick = { telemetryViewModel.refreshTransformers() }) {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = "Оновити список вузлів"
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            transformers.forEach { node ->
+                FilterChip(
+                    selected = node.id == selectedNodeId,
+                    onClick = { telemetryViewModel.selectTransformer(node.id) },
+                    label = { Text(node.name) }
+                )
+            }
+        }
+
+        // 2. Картка статусу «гарячого» потоку та перевірки retryWhen
+        val statusContainerColor by animateColorAsState(
+            targetValue = when (streamStatus) {
+                is TelemetryStreamStatus.Active -> MaterialTheme.colorScheme.primaryContainer
+                is TelemetryStreamStatus.Retrying -> MaterialTheme.colorScheme.tertiaryContainer
+                is TelemetryStreamStatus.Error -> MaterialTheme.colorScheme.errorContainer
+                is TelemetryStreamStatus.Initializing -> MaterialTheme.colorScheme.surfaceVariant
+            },
+            label = "streamStatusColor"
+        )
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = statusContainerColor)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = when (streamStatus) {
+                            is TelemetryStreamStatus.Active -> Icons.Default.CheckCircle
+                            is TelemetryStreamStatus.Retrying -> Icons.Default.Refresh
+                            is TelemetryStreamStatus.Error -> Icons.Default.ErrorOutline
+                            is TelemetryStreamStatus.Initializing -> Icons.Default.Sensors
+                        },
+                        contentDescription = null
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = when (val status = streamStatus) {
+                            is TelemetryStreamStatus.Active ->
+                                "Гарячий потік (SharedFlow) активний"
+                            is TelemetryStreamStatus.Retrying ->
+                                "Авто-відновлення (retryWhen): спроба #${status.attempt}"
+                            is TelemetryStreamStatus.Error ->
+                                "Помилка потоку: ${status.message}"
+                            is TelemetryStreamStatus.Initializing ->
+                                "Ініціалізація потоків телеметрії..."
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                if (streamStatus is TelemetryStreamStatus.Retrying) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = (streamStatus as TelemetryStreamStatus.Retrying).reason,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedButton(
+                    onClick = { telemetryViewModel.triggerSimulatedStreamError() },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.WarningAmber, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Зімітувати збій датчика (тест retryWhen)")
+                }
+            }
+        }
+
+        // 3. Відображення результатів combine(sensor, forecast)
+        if (telemetry == null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(32.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator()
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text("Синхронізація потоків даних...")
+                }
+            }
+        } else {
+            val data = telemetry!!
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = data.transformerName,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = data.location,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Badge(
+                            containerColor = when (data.riskLevel) {
+                                TelemetryRiskLevel.CRITICAL -> MaterialTheme.colorScheme.errorContainer
+                                TelemetryRiskLevel.WARNING -> MaterialTheme.colorScheme.tertiaryContainer
+                                TelemetryRiskLevel.NORMAL -> MaterialTheme.colorScheme.primaryContainer
+                            }
+                        ) {
+                            Text(
+                                text = data.riskLevel.label,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+
+                    Text(
+                        text = "Аналіз combine (Датчик + Прогноз):",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Text(
+                        text = "Відхилення факту від прогнозу: ${
+                            String.format(Locale.US, "%+.2f", data.loadDeviation)
+                        } %"
+                    )
+                    Text(
+                        text = "Тепловий запас до 85 °C: ${
+                            String.format(Locale.US, "%.1f", data.thermalMarginCelsius)
+                        } °C"
+                    )
+                    Text(
+                        text = "Коефіцієнт завантаження (map): ${
+                            String.format(Locale.US, "%.1f", data.sensor.loadUtilizationPercent)
+                        } % від макс. (${data.maxLoad} %)"
+                    )
+                }
+            }
+
+            // Картка Джерела №1: Потік датчиків (1.0 с)
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                )
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Default.Bolt,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Потік №1: Датчики вузла (1.0 с)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text("Напруга мережі: ${String.format(Locale.US, "%.2f", data.sensor.voltage)} В")
+                    Text("Температура масла: ${String.format(Locale.US, "%.1f", data.sensor.temperature)} °C")
+                    Text("Поточне навантаження: ${String.format(Locale.US, "%.2f", data.sensor.load)} %")
+                    Text(
+                        text = "Оновлено: ${timeFormatter.format(Date(data.sensor.timestampMs))}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            // Картка Джерела №2: Потік прогнозної моделі (1.5 с)
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                )
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Default.Timeline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Потік №2: Прогнозна модель (1.5 с)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Прогноз навантаження: ${
+                            String.format(Locale.US, "%.2f", data.forecast.predictedLoad)
+                        } %"
+                    )
+                    Text(
+                        text = "Прогноз температури: ${
+                            String.format(Locale.US, "%.1f", data.forecast.predictedTemperature)
+                        } °C"
+                    )
+                    Text("Достовірність моделі: ${data.forecast.confidencePercent} %")
+                    Text(
+                        text = "Оновлено: ${timeFormatter.format(Date(data.forecast.timestampMs))}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -3276,6 +4049,7 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -3322,7 +4096,8 @@ fun TransformersScreen(
     val topBarTitle = when (selectedTabItem) {
         1 -> "Логи"
         2 -> "Профіль користувача"
-        else -> "Трансфори"
+        3 -> "Потокова телеметрія"
+        else -> "Заміри"
     }
 
     Scaffold(
@@ -3386,7 +4161,7 @@ fun TransformersScreen(
                     selected = selectedTabItem == 0,
                     onClick = { selectedTabItem = 0 },
                     icon = { Icon(Icons.Default.Bolt, contentDescription = null) },
-                    label = { Text("Трансфори") }
+                    label = { Text("Заміри") }
                 )
                 NavigationBarItem(
                     selected = selectedTabItem == 1,
@@ -3399,6 +4174,12 @@ fun TransformersScreen(
                     onClick = { selectedTabItem = 2 },
                     icon = { Icon(Icons.Default.Person, contentDescription = null) },
                     label = { Text(username ?: "Профіль") }
+                )
+                NavigationBarItem(
+                    selected = selectedTabItem == 3,
+                    onClick = { selectedTabItem = 3 },
+                    icon = { Icon(Icons.Default.Sensors, contentDescription = null) },
+                    label = { Text("Потік") }
                 )
             }
         },
@@ -3418,6 +4199,7 @@ fun TransformersScreen(
             when (selectedTabItem) {
                 1 -> LogsScreen()
                 2 -> UserProfileScreen(accountViewModel = accountViewModel)
+                3 -> LiveTelemetryScreen()
                 else -> {
                     Column(
                         modifier = Modifier

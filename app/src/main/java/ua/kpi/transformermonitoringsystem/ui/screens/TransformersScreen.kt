@@ -16,6 +16,7 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -62,7 +63,8 @@ fun TransformersScreen(
     val topBarTitle = when (selectedTabItem) {
         1 -> "Логи"
         2 -> "Профіль користувача"
-        else -> "Трансфори"
+        3 -> "Потокова телеметрія"
+        else -> "Заміри"
     }
 
     Scaffold(
@@ -126,7 +128,7 @@ fun TransformersScreen(
                     selected = selectedTabItem == 0,
                     onClick = { selectedTabItem = 0 },
                     icon = { Icon(Icons.Default.Bolt, contentDescription = null) },
-                    label = { Text("Трансфори") }
+                    label = { Text("Заміри") }
                 )
                 NavigationBarItem(
                     selected = selectedTabItem == 1,
@@ -139,6 +141,12 @@ fun TransformersScreen(
                     onClick = { selectedTabItem = 2 },
                     icon = { Icon(Icons.Default.Person, contentDescription = null) },
                     label = { Text(username ?: "Профіль") }
+                )
+                NavigationBarItem(
+                    selected = selectedTabItem == 3,
+                    onClick = { selectedTabItem = 3 },
+                    icon = { Icon(Icons.Default.Sensors, contentDescription = null) },
+                    label = { Text("Потік") }
                 )
             }
         },
@@ -158,6 +166,7 @@ fun TransformersScreen(
             when (selectedTabItem) {
                 1 -> LogsScreen()
                 2 -> UserProfileScreen(accountViewModel = accountViewModel)
+                3 -> LiveTelemetryScreen()
                 else -> {
                     Column(
                         modifier = Modifier
