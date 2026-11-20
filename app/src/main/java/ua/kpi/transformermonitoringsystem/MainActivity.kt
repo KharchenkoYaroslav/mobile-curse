@@ -22,12 +22,12 @@ import androidx.navigation.navArgument
 import dagger.hilt.android.AndroidEntryPoint
 import ua.kpi.transformermonitoringsystem.ui.AuthUiState
 import ua.kpi.transformermonitoringsystem.ui.AccountViewModel
-import ua.kpi.transformermonitoringsystem.ui.TransformerViewModel
+import ua.kpi.transformermonitoringsystem.ui.transformers.TransformerViewModel
 import ua.kpi.transformermonitoringsystem.ui.navigation.NavScreen
 import ua.kpi.transformermonitoringsystem.ui.screens.AuthScreen
 import ua.kpi.transformermonitoringsystem.ui.screens.TransformerDetailsScreen
 import ua.kpi.transformermonitoringsystem.ui.screens.TransformerFormScreen
-import ua.kpi.transformermonitoringsystem.ui.screens.TransformersScreen
+import ua.kpi.transformermonitoringsystem.ui.transformers.TransformersScreen
 import ua.kpi.transformermonitoringsystem.ui.theme.TransformerMonitoringSystemTheme
 
 @AndroidEntryPoint

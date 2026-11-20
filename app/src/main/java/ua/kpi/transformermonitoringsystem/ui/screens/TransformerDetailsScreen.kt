@@ -15,7 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import ua.kpi.transformermonitoringsystem.ui.AccountViewModel
-import ua.kpi.transformermonitoringsystem.ui.TransformerViewModel
+import ua.kpi.transformermonitoringsystem.ui.transformers.TransformerViewModel
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)

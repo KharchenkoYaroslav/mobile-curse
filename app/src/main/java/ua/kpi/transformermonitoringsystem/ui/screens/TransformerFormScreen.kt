@@ -11,7 +11,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
-import ua.kpi.transformermonitoringsystem.ui.TransformerViewModel
+import ua.kpi.transformermonitoringsystem.ui.transformers.TransformerViewModel
 import ua.kpi.transformermonitoringsystem.ui.components.FormTextField
 
 @OptIn(ExperimentalMaterial3Api::class)
