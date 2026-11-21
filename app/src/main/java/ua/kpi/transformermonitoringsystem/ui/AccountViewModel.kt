@@ -12,7 +12,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import ua.kpi.transformermonitoringsystem.data.TransformerRepository
+import ua.kpi.transformermonitoringsystem.data.AuthRepository
+import ua.kpi.transformermonitoringsystem.data.UserRepository
 import ua.kpi.transformermonitoringsystem.data.model.AuthCredentials
 import ua.kpi.transformermonitoringsystem.data.model.UpdateUser
 import ua.kpi.transformermonitoringsystem.data.model.UserProfile
@@ -26,15 +27,16 @@ sealed interface AuthUiState {
     data object Authenticated : AuthUiState
 }
 
-// ViewModel для управлыння акаунтом
+// ViewModel для управління акаунтом
 @HiltViewModel
 class AccountViewModel @Inject constructor(
-    private val repository: TransformerRepository,
+    private val authRepository: AuthRepository,
+    private val userRepository: UserRepository,
     @ApplicationContext context: Context
 ) : ViewModel() {
 
     private val appContext = context.applicationContext
-    val authState: StateFlow<AuthUiState> = repository.accessTokenFlow
+    val authState: StateFlow<AuthUiState> = authRepository.accessTokenFlow
         .map { token ->
             if (token.isNullOrBlank()) AuthUiState.Unauthenticated else AuthUiState.Authenticated
         }
@@ -44,14 +46,14 @@ class AccountViewModel @Inject constructor(
             initialValue = AuthUiState.Initializing
         )
 
-    val userRole: StateFlow<String> = repository.roleFlow
+    val userRole: StateFlow<String> = authRepository.roleFlow
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),
             initialValue = "GUEST"
         )
 
-    val username: StateFlow<String?> = repository.loginFlow
+    val username: StateFlow<String?> = authRepository.loginFlow
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),
@@ -81,7 +83,7 @@ class AccountViewModel @Inject constructor(
         viewModelScope.launch {
             _isLoading.value = true
             _errorMessage.value = null
-            repository.login(AuthCredentials(login = cleanLogin, password = passwordInput))
+            authRepository.login(AuthCredentials(login = cleanLogin, password = passwordInput))
                 .onSuccess {
                     loadUserProfile()
                 }
@@ -110,7 +112,7 @@ class AccountViewModel @Inject constructor(
         viewModelScope.launch {
             _isLoading.value = true
             _errorMessage.value = null
-            repository.register(AuthCredentials(login = cleanLogin, password = passwordInput))
+            authRepository.register(AuthCredentials(login = cleanLogin, password = passwordInput))
                 .onSuccess {
                     loadUserProfile()
                 }
@@ -124,7 +126,7 @@ class AccountViewModel @Inject constructor(
     fun loadUserProfile() {
         if (!ErrorHandler.isInternetAvailable(appContext)) return
         viewModelScope.launch {
-            repository.getCurrentUserProfile()
+            userRepository.getCurrentUserProfile()
                 .onSuccess { profile ->
                     _userProfile.value = profile
                 }
@@ -160,7 +162,7 @@ class AccountViewModel @Inject constructor(
         viewModelScope.launch {
             _isLoading.value = true
             _errorMessage.value = null
-            repository.updateProfile(
+            userRepository.updateProfile(
                 UpdateUser(
                     currentPassword = currentPassword,
                     login = cleanLogin,
@@ -188,7 +190,7 @@ class AccountViewModel @Inject constructor(
         viewModelScope.launch {
             _isLoading.value = true
             _errorMessage.value = null
-            repository.changeRoleToAdmin(secretKey.trim())
+            authRepository.changeRoleToAdmin(secretKey.trim())
                 .onSuccess {
                     loadUserProfile()
                     onSuccess()
@@ -208,7 +210,7 @@ class AccountViewModel @Inject constructor(
         viewModelScope.launch {
             _isLoading.value = true
             _errorMessage.value = null
-            repository.changeRoleToUser()
+            authRepository.changeRoleToUser()
                 .onSuccess {
                     loadUserProfile()
                     onSuccess()
@@ -223,7 +225,7 @@ class AccountViewModel @Inject constructor(
     fun logout() {
         viewModelScope.launch {
             _isLoading.value = true
-            repository.logout()
+            authRepository.logout()
             _userProfile.value = null
             _errorMessage.value = null
             _isLoading.value = false
@@ -238,7 +240,7 @@ class AccountViewModel @Inject constructor(
         viewModelScope.launch {
             _isLoading.value = true
             _errorMessage.value = null
-            repository.deleteProfile()
+            userRepository.deleteProfile()
                 .onSuccess {
                     _userProfile.value = null
                 }

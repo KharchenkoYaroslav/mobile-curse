@@ -39,7 +39,7 @@ object NetworkModule {
         authApiProvider: Provider<AuthApiService>,
         backendHostManager: BackendHostManager,
     ): OkHttpClient {
-        val candidateHosts = BuildConfig.BACKEND_HOSTS.split(",")
+        val candidateHosts = BuildConfig.BACKEND_HOSTS.split(",").map { it.trim() }.filter { it.isNotEmpty() }
         val logging = HttpLoggingInterceptor().apply {
             level = HttpLoggingInterceptor.Level.BODY
         }

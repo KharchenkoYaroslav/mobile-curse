@@ -1,13 +1,10 @@
 package ua.kpi.transformermonitoringsystem.ui.transformers
 
-import android.app.Application
 import android.content.Context
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -16,22 +13,16 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import ua.kpi.transformermonitoringsystem.data.NetworkStats
 import ua.kpi.transformermonitoringsystem.data.TransformerRepository
-import ua.kpi.transformermonitoringsystem.database.entity.Transformer
-import ua.kpi.transformermonitoringsystem.database.entity.TransformerStatus
+import ua.kpi.transformermonitoringsystem.data.model.Transformer
+import ua.kpi.transformermonitoringsystem.data.model.TransformerStats
+import ua.kpi.transformermonitoringsystem.data.model.TransformerStatus
 import ua.kpi.transformermonitoringsystem.network.ErrorHandler
 import java.net.UnknownHostException
 import javax.inject.Inject
 
 /**
- * ViewModel екрана списку трансформаторів («Заміри»).
- *
- * Реалізує реактивний конвеєр обробки даних (ПЗ №15):
- * 1. Отримує вхідний потік трансформаторів із репозиторію.
- * 2. Об'єднує (combine) джерело даних зі станами пошуку, багаторівневої фільтрації,
- *    багатокритеріального сортування та виділення активної картки.
- * 3. Публікує єдиний [uiState] через [StateFlow] для декларативного оновлення UI.
+ * ViewModel екрана списку трансформаторів (Заміри).
  */
 @HiltViewModel
 class TransformerViewModel @Inject constructor(
@@ -49,12 +40,10 @@ class TransformerViewModel @Inject constructor(
     private val _sortDirection = MutableStateFlow(SortDirection.ASCENDING)
     private val _selectedTransformerId = MutableStateFlow<Int?>(null)
 
-    // Backward compatibility / details states
     private val _selectedTransformer = MutableStateFlow<Transformer?>(null)
     val selectedTransformer: StateFlow<Transformer?> = _selectedTransformer.asStateFlow()
 
-    private val _stats = MutableStateFlow<NetworkStats?>(null)
-    val stats: StateFlow<NetworkStats?> = _stats.asStateFlow()
+    private val _stats = MutableStateFlow<TransformerStats?>(null)
 
     private val _statuses = MutableStateFlow<List<TransformerStatus>>(emptyList())
     val statuses: StateFlow<List<TransformerStatus>> = _statuses.asStateFlow()
@@ -74,13 +63,6 @@ class TransformerViewModel @Inject constructor(
     private val _isSubmitted = MutableStateFlow(false)
     val isSubmitted: StateFlow<Boolean> = _isSubmitted.asStateFlow()
 
-    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
-    val isAscending: StateFlow<Boolean> = combine(_sortDirection) { dir ->
-        dir[0] == SortDirection.ASCENDING
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
-
-    val transformers: StateFlow<List<Transformer>> get() = MutableStateFlow(uiState.value.transformers).asStateFlow()
-
     private val filterCriteriaFlow = combine(
         _searchQuery,
         _selectedStatus,
@@ -97,13 +79,22 @@ class TransformerViewModel @Inject constructor(
         )
     }
 
+    private data class UiStateExtra(
+        val stats: TransformerStats?,
+        val isLoading: Boolean,
+        val errorMessage: String?
+    )
+
+    private val uiStateExtraFlow = combine(_stats, _isLoading, _errorMessage) { stats, loading, error ->
+        UiStateExtra(stats, loading, error)
+    }
+
     val uiState: StateFlow<TransformerListUiState> = combine(
         _allTransformers,
         filterCriteriaFlow,
         _selectedTransformerId,
-        _isLoading,
-        _errorMessage
-    ) { transformers, criteria, selectedId, loading, error ->
+        uiStateExtraFlow
+    ) { transformers, criteria, selectedId, extra ->
         val normalizedQuery = criteria.searchQuery.trim().lowercase()
 
         val counts = mapOf(
@@ -140,6 +131,7 @@ class TransformerViewModel @Inject constructor(
 
         TransformerListUiState(
             transformers = sortedList,
+            stats = extra.stats,
             totalCount = transformers.size,
             searchQuery = criteria.searchQuery,
             selectedStatus = criteria.selectedStatus,
@@ -148,8 +140,8 @@ class TransformerViewModel @Inject constructor(
             sortDirection = criteria.sortDirection,
             selectedTransformerId = validSelectedId,
             statusCounts = counts,
-            isLoading = loading,
-            errorMessage = error
+            isLoading = extra.isLoading,
+            errorMessage = extra.errorMessage
         )
     }.stateIn(
         scope = viewModelScope,
@@ -161,6 +153,12 @@ class TransformerViewModel @Inject constructor(
         observeTransformers()
     }
 
+    private suspend fun syncStats(transformers: List<Transformer>) {
+        val isOffline = !ErrorHandler.isInternetAvailable(appContext)
+        val statsResult = repository.getStats(transformers, localOnly = isOffline)
+        _stats.value = statsResult.getOrNull()
+    }
+
     private fun observeTransformers() {
         viewModelScope.launch {
             _isLoading.value = true
@@ -170,7 +168,7 @@ class TransformerViewModel @Inject constructor(
             localResult.onSuccess { list ->
                 if (list.isNotEmpty()) {
                     _allTransformers.value = list
-                    _stats.value = repository.getNetworkStats(list, localOnly = true).getOrNull()
+                    syncStats(list)
                     _isLoading.value = false
                 }
             }
@@ -186,7 +184,7 @@ class TransformerViewModel @Inject constructor(
             val remoteResult = repository.getAllTransformers(forceRefresh = true)
             remoteResult.onSuccess { list ->
                 _allTransformers.value = list
-                _stats.value = repository.getNetworkStats(list).getOrNull()
+                syncStats(list)
                 _isLoading.value = false
                 _errorMessage.value = null
             }.onFailure { throwable ->
@@ -214,7 +212,7 @@ class TransformerViewModel @Inject constructor(
                 val result = repository.getAllTransformers(forceRefresh = true)
                 result.onSuccess { list ->
                     _allTransformers.value = list
-                    _stats.value = repository.getNetworkStats(list).getOrNull()
+                    syncStats(list)
                 }.onFailure { throwable ->
                     _errorMessage.value = throwable.localizedMessage ?: "Помилка оновлення телеметрії"
                 }
@@ -226,10 +224,6 @@ class TransformerViewModel @Inject constructor(
     }
 
     fun onSearchQueryChange(query: String) {
-        _searchQuery.value = query
-    }
-
-    fun setSearchQuery(query: String) {
         _searchQuery.value = query
     }
 
@@ -263,14 +257,14 @@ class TransformerViewModel @Inject constructor(
         }
     }
 
-    fun toggleSortOrder() {
-        onToggleSortDirection()
-    }
-
     fun onTransformerCardSelect(transformerId: Int) {
         _selectedTransformerId.update { currentId ->
             if (currentId == transformerId) null else transformerId
         }
+    }
+
+    fun onMapMarkerSelect(transformerId: Int) {
+        _selectedTransformerId.value = transformerId
     }
 
     fun onResetAllFilters() {
@@ -421,7 +415,11 @@ class TransformerViewModel @Inject constructor(
             repository.deleteStatus(status)
                 .onSuccess {
                     val id = _selectedTransformerId.value ?: return@onSuccess
+                    repository.getTransformerById(id).onSuccess { updated ->
+                        _selectedTransformer.value = updated
+                    }
                     loadStatuses(id)
+                    loadData(forceRefresh = true)
                 }
                 .onFailure { e ->
                     _errorMessage.value = ErrorHandler.handleException(appContext, e)
@@ -515,16 +513,5 @@ class TransformerViewModel @Inject constructor(
         val sortDirection: SortDirection
     )
 
-    companion object {
-        fun provideFactory(repository: TransformerRepository): ViewModelProvider.Factory =
-            object : ViewModelProvider.Factory {
-                @Suppress("UNCHECKED_CAST")
-                override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    if (modelClass.isAssignableFrom(TransformerViewModel::class.java)) {
-                        return TransformerViewModel(repository, Application()) as T // fallback if needed
-                    }
-                    throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
-                }
-            }
-    }
+
 }

@@ -1,6 +1,8 @@
 package ua.kpi.transformermonitoringsystem.ui.transformers
 
-import ua.kpi.transformermonitoringsystem.database.entity.Transformer
+import ua.kpi.transformermonitoringsystem.data.model.Transformer
+import ua.kpi.transformermonitoringsystem.data.model.TransformerStats
+import ua.kpi.transformermonitoringsystem.shared.core.ITransformer
 import java.util.Locale
 
 /**
@@ -44,17 +46,16 @@ enum class TransformerSortField(val label: String) {
  * Напрямок сортування списку.
  */
 enum class SortDirection(
-    val label: String,
-    val symbol: String
+    val label: String
 ) {
-    ASCENDING("За зростанням", "↑"),
-    DESCENDING("За спаданням", "↓")
+    ASCENDING("За зростанням"),
+    DESCENDING("За спаданням")
 }
 
 /**
  * Коефіцієнт використання встановленої потужності трансформатора у відсотках (0..100+ %).
  */
-val Transformer.loadPercentage: Float
+val ITransformer.loadPercentage: Float
     get() = if (maxLoad > 0.0) {
         ((currentLoad / maxLoad) * 100.0).toFloat()
     } else {
@@ -65,13 +66,13 @@ val Transformer.loadPercentage: Float
  * Тепловий запас до аварійного порогу (85.0 °C).
  * Від'ємне значення означає перевищення гранично допустимої температури.
  */
-val Transformer.thermalMarginCelsius: Double
+val ITransformer.thermalMarginCelsius: Double
     get() = 85.0 - temperature
 
 /**
  * Визначення поточного експлуатаційного статусу вузла за температурою та навантаженням.
  */
-val Transformer.operationalStatus: TransformerOperationalStatus
+val ITransformer.operationalStatus: TransformerOperationalStatus
     get() = when {
         temperature > 85.0 || loadPercentage > 90f -> TransformerOperationalStatus.CRITICAL
         temperature > 70.0 || loadPercentage > 75f -> TransformerOperationalStatus.WARNING
@@ -89,6 +90,7 @@ fun Float.formatOneDecimal(): String = String.format(Locale.US, "%.1f", this)
  */
 data class TransformerListUiState(
     val transformers: List<Transformer> = emptyList(),
+    val stats: TransformerStats? = null,
     val totalCount: Int = 0,
     val searchQuery: String = "",
     val selectedStatus: TransformerOperationalStatus = TransformerOperationalStatus.ALL,

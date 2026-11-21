@@ -30,37 +30,32 @@ import ua.kpi.transformermonitoringsystem.data.model.SensorTelemetryReading
 import ua.kpi.transformermonitoringsystem.data.model.TelemetryRiskLevel
 import ua.kpi.transformermonitoringsystem.data.model.TelemetryStreamStatus
 import ua.kpi.transformermonitoringsystem.data.model.Transformer
-import ua.kpi.transformermonitoringsystem.util.toDto
 import java.io.IOException
 import javax.inject.Inject
 import kotlin.random.Random
+import kotlin.time.Duration.Companion.milliseconds
 
 private suspend fun TransformerRepository.getTransformers(): List<Transformer> {
-    return getAllTransformers().getOrDefault(emptyList()).map { it.toDto() }
+    return getAllTransformers().getOrDefault(emptyList())
 }
 
 /**
- * ViewModel для ПЗ №13: інжектить існуючий TransformerRepository напряму
- * та будує над реальними вузлами реактивний конвеєр телеметрії
- * (SharedFlow через shareIn, filter, map, combine, retryWhen, catch, stateIn).
+ * ViewModel для ПЗ 13: Використовує чинний TransformerRepository напряму
+ * та будує над реальними вузлами реактивний конвеєр телеметрії.
  */
 @HiltViewModel
 class LiveTelemetryViewModel @Inject constructor(
     private val repository: TransformerRepository
 ) : ViewModel() {
 
-    // Список реальних трансформаторів, завантажений із репозиторію (Room / REST API)
     private val _availableTransformers = MutableStateFlow<List<Transformer>>(emptyList())
     val availableTransformers: StateFlow<List<Transformer>> = _availableTransformers.asStateFlow()
 
-    // Ідентифікатор обраного трансформатора для потокового моніторингу
     private val _selectedNodeId = MutableStateFlow<Int?>(null)
     val selectedNodeId: StateFlow<Int?> = _selectedNodeId.asStateFlow()
 
-    // Прапорець для перевірки автоматичного відновлення потоку при збої (retryWhen)
     private val _simulateSensorFault = MutableStateFlow(false)
 
-    // Поточний статус потокового конвеєра
     private val _streamStatus = MutableStateFlow<TelemetryStreamStatus>(
         TelemetryStreamStatus.Initializing
     )
@@ -70,9 +65,6 @@ class LiveTelemetryViewModel @Inject constructor(
         refreshTransformers()
     }
 
-    /**
-     * Завантажує список трансформаторів напряму з існуючого TransformerRepository.
-     */
     fun refreshTransformers() {
         viewModelScope.launch {
             runCatching {
@@ -99,25 +91,19 @@ class LiveTelemetryViewModel @Inject constructor(
         _simulateSensorFault.value = true
     }
 
-    // Реактивно відстежує обраний трансформатор зі списку _availableTransformers
     private val activeNodeFlow: Flow<Transformer> =
         combine(_availableTransformers, _selectedNodeId) { list, targetId ->
             list.find { it.id == targetId } ?: list.firstOrNull()
         }.filterNotNull()
 
-    /**
-     * Джерело №1: «Гарячий» потік даних із датчиків обраного трансформатора (1.0 с).
-     * 1. flatMapLatest — автоматично перезапускає генерацію при зміні обраного вузла.
-     * 2. retryWhen — перехоплює тимчасові збої, оновлює статус UI та відновлює роботу через 1.5 с.
-     * 3. shareIn(..., replay = 1) — перетворює холодний flow на гарячий SharedFlow із кешем останнього значення.
-     */
+
     @OptIn(ExperimentalCoroutinesApi::class)
     private val hotSensorFlow: SharedFlow<SensorTelemetryReading> =
         activeNodeFlow
             .flatMapLatest { node ->
                 flow {
                     while (true) {
-                        delay(1000L)
+                        delay(1000L.milliseconds)
 
                         // Імітація тимчасової втрати зв'язку з датчиком для демонстрації retryWhen
                         if (_simulateSensorFault.compareAndSet(expect = true, update = false)) {
@@ -150,7 +136,7 @@ class LiveTelemetryViewModel @Inject constructor(
                     attempt = attempt + 1,
                     reason = cause.message ?: "Помилка зчитування датчика"
                 )
-                delay(1500L)
+                delay(1500L.milliseconds)
                 true
             }
             .catch { error ->
@@ -164,17 +150,13 @@ class LiveTelemetryViewModel @Inject constructor(
                 replay = 1
             )
 
-    /**
-     * Джерело №2: «Гарячий» потік прогнозної моделі навантаження і температури (1.5 с).
-     * Працює асинхронно з іншою частотою оновлення, ніж потік датчиків.
-     */
     @OptIn(ExperimentalCoroutinesApi::class)
     private val hotForecastFlow: SharedFlow<ForecastTelemetryReading> =
         activeNodeFlow
             .flatMapLatest { node ->
                 flow {
                     while (true) {
-                        delay(1500L)
+                        delay(1500L.milliseconds)
                         val predictedLoad = (node.currentLoad * Random.nextDouble(0.96, 1.11))
                             .coerceAtLeast(0.0)
                         val loadRatio = if (node.maxLoad > 0.0) predictedLoad / node.maxLoad else 0.0
@@ -199,11 +181,6 @@ class LiveTelemetryViewModel @Inject constructor(
                 replay = 1
             )
 
-    /**
-     * Конвеєр трансформації сирих показників датчиків:
-     * - filter: відсіює фізично некоректні викиди АЦП;
-     * - map: обчислює відсоток використання паспортної потужності maxLoad.
-     */
     private val processedSensorFlow: Flow<ProcessedSensorData> =
         combine(hotSensorFlow, activeNodeFlow) { reading, node -> reading to node }
             .filter { (reading, _) ->
@@ -226,11 +203,6 @@ class LiveTelemetryViewModel @Inject constructor(
                 )
             }
 
-    /**
-     * Фінальний комбінований потік стану для UI (combine + stateIn).
-     * На відміну від zip, оператор combine не блокує швидший потік (1.0 с),
-     * а миттєво формує новий стан при оновленні будь-якого з джерел.
-     */
     val combinedTelemetryState: StateFlow<CombinedTransformerTelemetry?> =
         combine(
             processedSensorFlow,

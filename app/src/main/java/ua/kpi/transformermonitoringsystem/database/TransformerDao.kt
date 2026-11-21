@@ -5,6 +5,7 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import ua.kpi.transformermonitoringsystem.database.entity.Transformer
 import ua.kpi.transformermonitoringsystem.database.entity.TransformerStatus
@@ -32,6 +33,18 @@ interface TransformerDao {
 
     @Query("SELECT * FROM transformer_status WHERE transformerId = :transformerId ORDER BY id DESC")
     suspend fun getStatusesForTransformer(transformerId: Int): List<TransformerStatus>
+
+    @Query("DELETE FROM transformer_status WHERE transformerId = :transformerId")
+    suspend fun deleteStatusesForTransformer(transformerId: Int)
+
+    @Transaction
+    suspend fun replaceStatusesForTransformer(
+        transformerId: Int,
+        statuses: List<TransformerStatus>
+    ) {
+        deleteStatusesForTransformer(transformerId)
+        statuses.forEach { insertStatus(it) }
+    }
 
     @Query("SELECT AVG(temperature) FROM transformer_status WHERE transformerId = :transformerId")
     suspend fun getAverageTemperature(transformerId: Int): Double?

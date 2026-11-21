@@ -35,20 +35,22 @@ import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.EditLocationAlt
 import androidx.compose.material.icons.filled.FilterListOff
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Thermostat
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -77,6 +79,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,16 +90,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import ua.kpi.transformermonitoringsystem.database.entity.Transformer
+import kotlinx.coroutines.launch
+import ua.kpi.transformermonitoringsystem.data.model.Transformer
+import ua.kpi.transformermonitoringsystem.data.model.TransformerStats
 import ua.kpi.transformermonitoringsystem.ui.AccountViewModel
 import ua.kpi.transformermonitoringsystem.ui.screens.LiveTelemetryScreen
 import ua.kpi.transformermonitoringsystem.ui.screens.LogsScreen
 import ua.kpi.transformermonitoringsystem.ui.screens.UserProfileScreen
+import ua.kpi.transformermonitoringsystem.util.hasCoordinates
 
-/**
- * Головний екран вкладки «Заміри» із багаторівневою фільтрацією,
- * багатокритеріальним сортуванням, пошуком та інтерактивним списком (ПЗ №15).
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TransformersScreen(
@@ -111,6 +113,7 @@ fun TransformersScreen(
     val username by accountViewModel.username.collectAsState()
 
     val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
     var selectedTabItem by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
@@ -129,6 +132,7 @@ fun TransformersScreen(
         1 -> "Логи"
         2 -> "Профіль користувача"
         3 -> "Потокова телеметрія"
+        4 -> "Мапа підстанцій"
         else -> "Заміри"
     }
 
@@ -196,6 +200,18 @@ fun TransformersScreen(
                     label = { Text("Заміри") }
                 )
                 NavigationBarItem(
+                    selected = selectedTabItem == 4,
+                    onClick = { selectedTabItem = 4 },
+                    icon = { Icon(Icons.Default.Map, contentDescription = null) },
+                    label = { Text("Мапа") }
+                )
+                NavigationBarItem(
+                    selected = selectedTabItem == 3,
+                    onClick = { selectedTabItem = 3 },
+                    icon = { Icon(Icons.Default.Sensors, contentDescription = null) },
+                    label = { Text("Потік") }
+                )
+                NavigationBarItem(
                     selected = selectedTabItem == 1,
                     onClick = { selectedTabItem = 1 },
                     icon = { Icon(Icons.Default.Analytics, contentDescription = null) },
@@ -206,12 +222,6 @@ fun TransformersScreen(
                     onClick = { selectedTabItem = 2 },
                     icon = { Icon(Icons.Default.Person, contentDescription = null) },
                     label = { Text(username ?: "Профіль") }
-                )
-                NavigationBarItem(
-                    selected = selectedTabItem == 3,
-                    onClick = { selectedTabItem = 3 },
-                    icon = { Icon(Icons.Default.Sensors, contentDescription = null) },
-                    label = { Text("Потік") }
                 )
             }
         },
@@ -232,13 +242,21 @@ fun TransformersScreen(
                 1 -> LogsScreen()
                 2 -> UserProfileScreen(accountViewModel = accountViewModel)
                 3 -> LiveTelemetryScreen()
+                4 -> TransformersMapScreen(
+                    viewModel = viewModel,
+                    onNavigateToDetails = onNavigateToDetails,
+                    onShowMessage = { msg ->
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar(msg)
+                        }
+                    }
+                )
                 else -> {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(MaterialTheme.colorScheme.background)
                     ) {
-                        // Верхня панель керування: пошук, багаторівнева фільтрація та сортування
                         TransformerFilterAndSortHeader(
                             uiState = uiState,
                             onSearchQueryChange = viewModel::onSearchQueryChange,
@@ -251,9 +269,14 @@ fun TransformersScreen(
                             onRefresh = viewModel::refreshTransformers
                         )
 
+                        uiState.stats?.let { stats ->
+                            NetworkStatsSummaryCard(
+                                stats = stats
+                            )
+                        }
+
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-                        // Основна область відображення даних
                         when {
                             uiState.isLoading && uiState.totalCount == 0 -> {
                                 Box(
@@ -288,10 +311,14 @@ fun TransformersScreen(
                             }
 
                             else -> {
-                                // Оптимізований список із унікальними ключами елементів та інтерактивним вибором карток
                                 LazyColumn(
                                     modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                                    contentPadding = PaddingValues(
+                                        start = 16.dp,
+                                        end = 16.dp,
+                                        top = 12.dp,
+                                        bottom = 84.dp
+                                    ),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     items(
@@ -303,7 +330,11 @@ fun TransformersScreen(
                                             transformer = transformer,
                                             isSelected = isSelected,
                                             onCardClick = { viewModel.onTransformerCardSelect(transformer.id) },
-                                            onOpenDetailsClick = { onNavigateToDetails(transformer.id) }
+                                            onOpenDetailsClick = { onNavigateToDetails(transformer.id) },
+                                            onShowOnMapClick = {
+                                                viewModel.onMapMarkerSelect(transformer.id)
+                                                selectedTabItem = 4
+                                            }
                                         )
                                     }
                                 }
@@ -316,9 +347,6 @@ fun TransformersScreen(
     }
 }
 
-/**
- * Панель пошуку, багаторівневої фільтрації (статус + поріг завантаження) та сортування.
- */
 @Composable
 private fun TransformerFilterAndSortHeader(
     uiState: TransformerListUiState,
@@ -343,7 +371,6 @@ private fun TransformerFilterAndSortHeader(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Рівень 1: Миттєвий пошук за назвою, локацією або ID + кнопка оновлення
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -388,7 +415,6 @@ private fun TransformerFilterAndSortHeader(
             }
         }
 
-        // Рівень 2: Фільтр за експлуатаційним статусом роботи з лічильниками
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -418,7 +444,6 @@ private fun TransformerFilterAndSortHeader(
             }
         }
 
-        // Рівень 3: Фільтр за мінімальним рівнем навантаження потужності (%)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -452,7 +477,6 @@ private fun TransformerFilterAndSortHeader(
             }
         }
 
-        // Панель керування сортуванням та лічильник знайдених вузлів
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -487,7 +511,6 @@ private fun TransformerFilterAndSortHeader(
                 }
             }
 
-            // Вибір поля сортування (DropdownMenu) + кнопка перемикання напрямку (↑ / ↓)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box {
                     OutlinedButton(
@@ -547,22 +570,19 @@ private fun TransformerFilterAndSortHeader(
     }
 }
 
-/**
- * Інтерактивна картка елемента списку трансформаторів.
- * Клік по картці виділяє її та плавно розкриває додаткові параметри вузла,
- * а кнопка «Детальна телеметрія» здійснює перехід на екран деталей.
- */
 @Composable
 private fun TransformerListItemCard(
     transformer: Transformer,
     isSelected: Boolean,
     onCardClick: () -> Unit,
-    onOpenDetailsClick: () -> Unit
+    onOpenDetailsClick: () -> Unit,
+    onShowOnMapClick: () -> Unit
 ) {
     val status = transformer.operationalStatus
     val statusColor = statusIndicatorColor(status)
     val loadPercent = transformer.loadPercentage
     val progressValue = (loadPercent / 100f).coerceIn(0f, 1f)
+    val isGpsLocation = transformer.hasCoordinates
 
     val cardBorder = if (isSelected) {
         BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
@@ -594,7 +614,6 @@ private fun TransformerListItemCard(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Заголовок картки: назва, локація та бейдж експлуатаційного статусу
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Top,
@@ -611,10 +630,18 @@ private fun TransformerListItemCard(
                     Spacer(modifier = Modifier.height(2.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = Icons.Default.LocationOn,
+                            imageVector = if (isGpsLocation) {
+                                Icons.Default.LocationOn
+                            } else {
+                                Icons.Default.EditLocationAlt
+                            },
                             contentDescription = null,
                             modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = if (isGpsLocation) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
@@ -643,7 +670,6 @@ private fun TransformerListItemCard(
                 }
             }
 
-            // Базові показники телеметрії: поточна потужність та температура масла/обмотки
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -689,7 +715,6 @@ private fun TransformerListItemCard(
                 }
             }
 
-            // Індикатор завантаження потужності
             LinearProgressIndicator(
                 progress = { progressValue },
                 modifier = Modifier
@@ -700,7 +725,6 @@ private fun TransformerListItemCard(
                 trackColor = MaterialTheme.colorScheme.surfaceVariant
             )
 
-            // Додатковий блок інформації, що розкривається при виборі картки
             AnimatedVisibility(
                 visible = isSelected,
                 enter = fadeIn() + expandVertically(),
@@ -747,18 +771,39 @@ private fun TransformerListItemCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
-                    FilledTonalButton(
-                        onClick = onOpenDetailsClick,
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(text = "Детальна телеметрія")
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        if (isGpsLocation) {
+                            OutlinedButton(
+                                onClick = onShowOnMapClick,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Map,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(text = "На мапі")
+                            }
+                        }
+
+                        FilledTonalButton(
+                            onClick = onOpenDetailsClick,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(text = "Детальніше")
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -766,34 +811,8 @@ private fun TransformerListItemCard(
     }
 }
 
-@Composable
-private fun MetricColumn(
-    title: String,
-    value: String,
-    isAlert: Boolean = false
-) {
-    Column {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Bold,
-            color = if (isAlert) {
-                MaterialTheme.colorScheme.error
-            } else {
-                MaterialTheme.colorScheme.onSurface
-            }
-        )
-    }
-}
 
-/**
- * Порожній стан списку: розрізняє відсутність даних у базі та порожній результат фільтрації.
- */
+
 @Composable
 private fun EmptyTransformersState(
     hasActiveFilters: Boolean,
@@ -888,5 +907,101 @@ private fun statusIndicatorColor(status: TransformerOperationalStatus): Color {
         TransformerOperationalStatus.WARNING -> Color(0xFFE67E22)
         TransformerOperationalStatus.NORMAL -> Color(0xFF2E7D32)
         TransformerOperationalStatus.ALL -> MaterialTheme.colorScheme.primary
+    }
+}
+
+@Composable
+private fun NetworkStatsSummaryCard(
+    stats: TransformerStats,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Зведена статистика мережі",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Вузлів: ${stats.totalCount}",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                MetricColumn(
+                    title = "Сер. навант.",
+                    value = "${stats.averageLoad.formatOneDecimal()} кВт",
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                )
+                MetricColumn(
+                    title = "Сер. темп.",
+                    value = "${stats.averageTemperature.formatOneDecimal()} °C",
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                )
+                MetricColumn(
+                    title = "Сумарна потужн.",
+                    value = "${stats.totalPower.formatOneDecimal()} кВт",
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                )
+                MetricColumn(
+                    title = "Критичні",
+                    value = stats.criticalIssues.toString(),
+                    isAlert = stats.criticalIssues > 0,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetricColumn(
+    title: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    isAlert: Boolean = false,
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
+    horizontalAlignment: Alignment.Horizontal = Alignment.Start,
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = horizontalAlignment
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelSmall,
+            color = contentColor.copy(alpha = 0.75f)
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Bold,
+            color = if (isAlert) MaterialTheme.colorScheme.error else contentColor
+        )
     }
 }

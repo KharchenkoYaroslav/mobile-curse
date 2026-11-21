@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import ua.kpi.transformermonitoringsystem.ui.transformers.TransformerViewModel
 import ua.kpi.transformermonitoringsystem.ui.components.FormTextField
+import ua.kpi.transformermonitoringsystem.ui.components.LocationInputSelector
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -52,7 +53,7 @@ fun TransformerFormScreen(navController: NavHostController, viewModel: Transform
                 TopAppBar(
                     title = { Text("Новий трансформатор") },
                     navigationIcon = {
-                        IconButton(onClick = { navController.popBackStack() }) {
+                        IconButton(onClick = { navController.navigateUp() }) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
                         }
                     },
@@ -99,21 +100,28 @@ fun TransformerFormScreen(navController: NavHostController, viewModel: Transform
                             FormTextField("Назва", name, nameError, "Мін. 3 символи") {
                                 name = it; nameError = false; viewModel.clearError()
                             }
-                            FormTextField("Локація", location, locationError, "Наприклад: Київ, вул. Енергетиків") {
-                                location = it; locationError = false; viewModel.clearError()
-                            }
-                            FormTextField("Макс. навантаження (%)", maxLoad, maxLoadError, "Більше 0 (за замовчуванням 100)") {
-                                maxLoad = it; maxLoadError = false; viewModel.clearError()
-                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            LocationInputSelector(
+                                locationValue = location,
+                                isError = locationError,
+                                onLocationChange = {
+                                    location = it
+                                    locationError = false
+                                    viewModel.clearError()
+                                }
+                            )
                         }
                         Column(modifier = Modifier.weight(1f)) {
+                            FormTextField("Макс. навантаження (кВт)", maxLoad, maxLoadError, "Більше 0 (за замовчуванням 100)") {
+                                maxLoad = it; maxLoadError = false; viewModel.clearError()
+                            }
                             FormTextField("Початкова напруга (В)", voltage, voltageError, "Більше 0 (наприклад: 220)") {
                                 voltage = it; voltageError = false; viewModel.clearError()
                             }
                             FormTextField("Температура (°C)", temp, tempError, "Від -50 до 150") {
                                 temp = it; tempError = false; viewModel.clearError()
                             }
-                            FormTextField("Поточне навантаження (%)", load, loadError, "Від 0 і вище") {
+                            FormTextField("Поточне навантаження (кВт)", load, loadError, "Від 0 і вище") {
                                 load = it; loadError = false; viewModel.clearError()
                             }
                         }
@@ -122,10 +130,18 @@ fun TransformerFormScreen(navController: NavHostController, viewModel: Transform
                     FormTextField("Назва", name, nameError, "Мін. 3 символи") {
                         name = it; nameError = false; viewModel.clearError()
                     }
-                    FormTextField("Локація", location, locationError, "Наприклад: Київ, вул. Енергетиків") {
-                        location = it; locationError = false; viewModel.clearError()
-                    }
-                    FormTextField("Макс. навантаження (%)", maxLoad, maxLoadError, "Більше 0 (за замовчуванням 100)") {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    LocationInputSelector(
+                        locationValue = location,
+                        isError = locationError,
+                        onLocationChange = {
+                            location = it
+                            locationError = false
+                            viewModel.clearError()
+                        }
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    FormTextField("Макс. навантаження (кВт)", maxLoad, maxLoadError, "Більше 0 (за замовчуванням 100)") {
                         maxLoad = it; maxLoadError = false; viewModel.clearError()
                     }
                     FormTextField("Початкова напруга (В)", voltage, voltageError, "Більше 0 (наприклад: 220)") {
@@ -134,7 +150,7 @@ fun TransformerFormScreen(navController: NavHostController, viewModel: Transform
                     FormTextField("Температура (°C)", temp, tempError, "Від -50 до 150") {
                         temp = it; tempError = false; viewModel.clearError()
                     }
-                    FormTextField("Поточне навантаження (%)", load, loadError, "Від 0 і вище") {
+                    FormTextField("Поточне навантаження (кВт)", load, loadError, "Від 0 і вище") {
                         load = it; loadError = false; viewModel.clearError()
                     }
                 }

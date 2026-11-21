@@ -108,7 +108,7 @@ fun UserProfileScreen(
                         Text(
                             text = "Дата реєстрації: $formattedCreatedAt",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }

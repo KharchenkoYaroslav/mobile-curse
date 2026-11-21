@@ -91,4 +91,8 @@ dependencies {
     implementation(libs.okhttp.logging.interceptor)
     implementation(libs.gson)
     implementation(libs.androidx.datastore.preferences)
+
+    // OpenStreetMap (osmdroid) та GPS геолокація (ПЗ №14, ПЗ №16)
+    implementation(libs.osmdroid.android)
+    implementation(libs.play.services.location)
 }

@@ -7,6 +7,6 @@ import javax.inject.Singleton
 // Логіка побудови посилань та налаштування хостів
 @Singleton
 class BackendHostManager @Inject constructor() {
-    private val candidateHosts = BuildConfig.BACKEND_HOSTS.split(",")
+    private val candidateHosts = BuildConfig.BACKEND_HOSTS.split(",").map { it.trim() }.filter { it.isNotEmpty() }
     var activeBackendHost: String = candidateHosts.firstOrNull() ?: "10.0.2.2"
 }

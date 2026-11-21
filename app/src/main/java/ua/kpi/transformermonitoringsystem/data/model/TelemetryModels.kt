@@ -1,7 +1,7 @@
 package ua.kpi.transformermonitoringsystem.data.model
 
 /**
- * Сирі дані з «гарячого» потоку датчиків трансформатора (Джерело №1, інтервал 1.0 с).
+ * Сирі дані з «гарячого» потоку датчиків трансформатора (Джерело 1, інтервал 1.0 с).
  */
 data class SensorTelemetryReading(
     val transformerId: Int,
@@ -27,7 +27,7 @@ data class ProcessedSensorData(
 )
 
 /**
- * Дані з «гарячого» потоку прогнозної моделі навантаження та нагріву (Джерело №2, інтервал 1.5 с).
+ * Дані з гарячого потоку прогнозної моделі навантаження та нагріву (Джерело 2, інтервал 1.5 с).
  */
 data class ForecastTelemetryReading(
     val transformerId: Int,
@@ -59,7 +59,7 @@ enum class TelemetryRiskLevel(val label: String) {
 }
 
 /**
- * Стан життєвого циклу потокового конвеєра для відображення роботи retryWhen та catch у UI.
+ * Стан життєвого циклу потокового конвеєра для відображення роботи retryWhen та catch в UI.
  */
 sealed interface TelemetryStreamStatus {
     data object Initializing : TelemetryStreamStatus
