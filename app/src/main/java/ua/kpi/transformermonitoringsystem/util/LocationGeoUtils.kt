@@ -13,7 +13,6 @@ import ua.kpi.transformermonitoringsystem.shared.core.ITransformer
 import java.util.Locale
 
 object LocationGeoUtils {
-    // Координати за замовчуванням (Київ, район КПІ) на випадок відсутності GPS
     val DEFAULT_KYIV_CENTER = GeoPoint(50.449820, 30.459630)
 
     val LOCATION_PERMISSIONS = arrayOf(
@@ -53,9 +52,6 @@ object LocationGeoUtils {
         return fineGranted || coarseGranted
     }
 
-    /**
-     * Асинхронне отримання поточних GPS-координат пристрою через FusedLocationProviderClient.
-     */
     @SuppressLint("MissingPermission")
     fun fetchCurrentDeviceLocation(
         context: Context,
@@ -97,8 +93,6 @@ object LocationGeoUtils {
 }
 
 fun String.toGeoPointOrNull(): GeoPoint? = LocationGeoUtils.parseCoordinates(this)
-
-fun String.toLatLngOrNull(): GeoPoint? = toGeoPointOrNull()
 
 fun GeoPoint.toLocationString(): String = LocationGeoUtils.formatCoordinates(this)
 
