@@ -27,6 +27,9 @@ import ua.kpi.transformermonitoringsystem.ui.navigation.NavScreen
 import ua.kpi.transformermonitoringsystem.ui.screens.AuthScreen
 import ua.kpi.transformermonitoringsystem.ui.screens.TransformerDetailsScreen
 import ua.kpi.transformermonitoringsystem.ui.screens.TransformerFormScreen
+import ua.kpi.transformermonitoringsystem.ui.sensors.HardwareSensorsRoute
+import ua.kpi.transformermonitoringsystem.ui.analytics.TelemetryAnalyticsScreen
+import ua.kpi.transformermonitoringsystem.ui.custom.CustomSensorWidgetsScreen
 import ua.kpi.transformermonitoringsystem.ui.transformers.TransformersScreen
 import ua.kpi.transformermonitoringsystem.ui.theme.TransformerMonitoringSystemTheme
 
@@ -74,7 +77,27 @@ class MainActivity : ComponentActivity() {
                                         onNavigateToForm = { navController.navigate(NavScreen.Form.route) },
                                         onNavigateToDetails = { id ->
                                             navController.navigate(NavScreen.Details.createRoute(id))
+                                        },
+                                        onNavigateToHardwareSensors = {
+                                            navController.navigate(NavScreen.HardwareSensors.route)
                                         }
+                                    )
+                                }
+                                composable(NavScreen.HardwareSensors.route) {
+                                    HardwareSensorsRoute(
+                                        onNavigateBack = { navController.popBackStack() },
+                                        onNavigateToAnalytics = { navController.navigate(NavScreen.TelemetryAnalytics.route) },
+                                        onNavigateToCustomWidgets = { navController.navigate(NavScreen.CustomWidgets.route) }
+                                    )
+                                }
+                                composable(NavScreen.TelemetryAnalytics.route) {
+                                    TelemetryAnalyticsScreen(
+                                        onNavigateBack = { navController.popBackStack() }
+                                    )
+                                }
+                                composable(NavScreen.CustomWidgets.route) {
+                                    CustomSensorWidgetsScreen(
+                                        onNavigateBack = { navController.popBackStack() }
                                     )
                                 }
                                 composable(NavScreen.Form.route) {

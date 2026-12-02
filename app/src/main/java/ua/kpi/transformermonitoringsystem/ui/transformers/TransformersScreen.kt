@@ -105,7 +105,8 @@ fun TransformersScreen(
     viewModel: TransformerViewModel,
     accountViewModel: AccountViewModel,
     onNavigateToForm: () -> Unit,
-    onNavigateToDetails: (Int) -> Unit = {}
+    onNavigateToDetails: (Int) -> Unit = {},
+    onNavigateToHardwareSensors: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val errorMessage by viewModel.errorMessage.collectAsState()
@@ -169,6 +170,12 @@ fun TransformersScreen(
                                     MaterialTheme.colorScheme.onSecondaryContainer
                                 },
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                        IconButton(onClick = onNavigateToHardwareSensors) {
+                            Icon(
+                                imageVector = Icons.Default.Sensors,
+                                contentDescription = "Діагностика сенсорів"
                             )
                         }
                         IconButton(onClick = { accountViewModel.logout() }) {
