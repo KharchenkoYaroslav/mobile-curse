@@ -74,8 +74,7 @@ dependencies {
     implementation(libs.material)
 
     testImplementation(libs.junit)
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
-    androidTestImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)
@@ -98,12 +97,10 @@ dependencies {
     implementation(libs.gson)
     implementation(libs.androidx.datastore.preferences)
 
-    // OpenStreetMap (osmdroid) та GPS геолокація (ПЗ №14, ПЗ №16)
     implementation(libs.osmdroid.android)
     implementation(libs.play.services.location)
 
-    // WorkManager та Hilt Work (ПЗ №18)
-    implementation("androidx.work:work-runtime-ktx:2.9.1")
-    implementation("androidx.hilt:hilt-work:1.2.0")
-    ksp("androidx.hilt:hilt-compiler:1.2.0")
+    implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.androidx.hilt.work)
+    ksp(libs.androidx.hilt.compiler)
 }
